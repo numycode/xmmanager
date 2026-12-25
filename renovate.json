@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "pyobjc-framework-* needs a matching pyobjc-core, so update them together",
+      "matchPackageNames": ["/^pyobjc-/"],
+      "groupName": "pyobjc"
+    }
   ]
 }
