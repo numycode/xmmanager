@@ -1,0 +1,49 @@
+/// Where XMRig is looked for, in order.
+namespace xmmanager
+
+pub extern service FileAccess {
+    @target(os: "macos", os: "linux")
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+}
+
+/// Every place to look: `$XMRIG_PATH`, Homebrew and MacPorts, the home folder, then next to the
+/// `.app`, or next to the program itself when it is not in one.
+pub fn candidates(env: Option<str>, home: str, program: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if env is .Some(path) && !path.is_empty() { out.push(path.clone()) }
+    out.push("/opt/homebrew/bin/xmrig")
+    out.push("/usr/local/bin/xmrig")
+    out.push("/opt/local/bin/xmrig")
+    out.push("$home/.local/bin/xmrig")
+    out.push("$home/bin/xmrig")
+    out.push(std.path.join(beside(program), "xmrig"))
+    out
+}
+
+/// The folder holding `X.app` for `X.app/Contents/MacOS/program`, else the program's own folder.
+priv fn beside(program: str) -> str {
+    let dir = std.path.parent(program) ?? "."
+    if !dir.ends_with(".app/Contents/MacOS") { return dir }
+    let bundle: view str = dir[0..dir.len() - "/Contents/MacOS".len()]
+    std.path.parent(bundle) ?? "/"
+}
+
+/// A regular file (links followed) this user may execute.
+pub fn is_program(path: str) -> bool needs { FileAccess, std.sys.Fs } {
+    let kind = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind } catch {
+        std.sys.IoError { .. } => return false
+    }
+    if !(kind is .File) { return false }
+    provide { std.mem.Arena } {
+        // A path holding a NUL names no file.
+        let raw = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return false }
+        FileAccess.access(raw, std.os.X_OK) == 0
+    }
+}
+
+pub fn find_miner(places: Vec<str>) -> Option<str> needs { FileAccess, std.sys.Fs } {
+    for path in places {
+        if is_program(path) { return .Some(path.clone()) }
+    }
+    .None
+}

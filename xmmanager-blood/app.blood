@@ -1,0 +1,255 @@
+/// The menu bar item and its event loop, straight on AppKit.
+///
+/// AppKit calls the two `@c_fn` actions below, which only post an event back to the app. The loop
+/// in `run` picks it up, so all the state stays in one place with no globals.
+namespace xmmanager
+
+/// `NSEventTypeApplicationDefined`, and a subtype that marks the event as ours.
+const EVENT_APP_DEFINED: u64 = 15
+const EVENT_SUBTYPE: i16 = 0x584D
+
+const CLICK_TOGGLE: i64 = 1
+const CLICK_QUIT: i64 = 2
+
+/// `NSApplicationActivationPolicyAccessory`: a menu bar app, with no Dock icon.
+const POLICY_ACCESSORY: i64 = 1
+/// `NSVariableStatusItemLength`.
+const VARIABLE_LENGTH: f64 = -1.0
+
+@target(os: "macos")
+pub extern service AppKit {
+    @objc_class("NSAlert") fn alert_class() -> objc.ObjcClass
+    @objc_class("NSApplication") fn app_class() -> objc.ObjcClass
+    @objc_class("NSDate") fn date_class() -> objc.ObjcClass
+    @objc_class("NSEvent") fn event_class() -> objc.ObjcClass
+    @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
+    @objc_class("NSStatusBar") fn bar_class() -> objc.ObjcClass
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+
+    @objc("new") fn new(cls: objc.ObjcClass) -> objc.Retained<objc.AnyObj>
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> objc.Id<objc.AnyObj>
+    @objc("dateWithTimeIntervalSinceNow:") fn date_in(cls: objc.ObjcClass, seconds: f64) -> objc.Id<objc.AnyObj>
+    @objc("distantFuture") fn never(cls: objc.ObjcClass) -> objc.Id<objc.AnyObj>
+
+    @objc("sharedApplication") fn shared_app(cls: objc.ObjcClass) -> objc.Id<objc.AnyObj>
+    @objc("setActivationPolicy:") fn set_policy(app: objc.Id<objc.AnyObj>, policy: i64) -> bool
+    @objc("activateIgnoringOtherApps:") fn activate(app: objc.Id<objc.AnyObj>, force: bool)
+    @objc("finishLaunching") fn finish_launching(app: objc.Id<objc.AnyObj>)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:")
+    fn next_event(app: objc.Id<objc.AnyObj>, mask: u64, until: objc.Id<objc.AnyObj>, mode: objc.Id<objc.AnyObj>, dequeue: bool) -> Option<objc.Id<objc.AnyObj>>
+    @objc("sendEvent:") fn send_event(app: objc.Id<objc.AnyObj>, event: objc.Id<objc.AnyObj>)
+    @objc("postEvent:atStart:") fn post_event(app: objc.Id<objc.AnyObj>, event: objc.Id<objc.AnyObj>, at_start: bool)
+
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn make_event(
+        cls: objc.ObjcClass, kind: u64, move at: objc.CgPoint, flags: u64, time: f64, window: i64,
+        context: Option<std.ffi.Ptr<u8>>, subtype: i16, data1: i64, data2: i64,
+    ) -> objc.Id<objc.AnyObj>
+    @objc("type") fn event_type(event: objc.Id<objc.AnyObj>) -> u64
+    @objc("subtype") fn event_subtype(event: objc.Id<objc.AnyObj>) -> i16
+    @objc("data1") fn event_data1(event: objc.Id<objc.AnyObj>) -> i64
+
+    @objc("systemStatusBar") fn system_bar(cls: objc.ObjcClass) -> objc.Id<objc.AnyObj>
+    @objc("statusItemWithLength:") fn status_item(bar: objc.Id<objc.AnyObj>, length: f64) -> objc.Id<objc.AnyObj>
+    @objc("button") fn button(item: objc.Id<objc.AnyObj>) -> objc.Id<objc.AnyObj>
+    @objc("setTitle:") fn set_title(button: objc.Id<objc.AnyObj>, title: objc.Id<objc.AnyObj>)
+    @objc("setMenu:") fn set_menu(item: objc.Id<objc.AnyObj>, menu: objc.Id<objc.AnyObj>)
+    @objc("setAutoenablesItems:") fn set_autoenables(menu: objc.Id<objc.AnyObj>, on: bool)
+    @objc("addItemWithTitle:action:keyEquivalent:")
+    fn add_item(menu: objc.Id<objc.AnyObj>, title: objc.Id<objc.AnyObj>, action: objc.ObjcSel, key: objc.Id<objc.AnyObj>) -> objc.Id<objc.AnyObj>
+    @objc("setTarget:") fn set_target(item: objc.Id<objc.AnyObj>, target: objc.Id<objc.AnyObj>)
+    @objc("setState:") fn set_state(item: objc.Id<objc.AnyObj>, state: i64)
+
+    @objc("setMessageText:") fn set_message(alert: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
+    @objc("setInformativeText:") fn set_details(alert: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
+    @objc("runModal") fn run_modal(alert: objc.Id<objc.AnyObj>) -> i64
+
+    fn add_method(cls: objc.ObjcClass, name: objc.ObjcSel, body: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("xmmanager_on_toggle") fn on_toggle() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("xmmanager_on_quit") fn on_quit() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
+}
+
+/// Everything the menu bar code needs from the Objective-C runtime.
+pub bundle Cocoa = {
+    AppKit,
+    objc.Runtime,
+    objc.TryRuntime,
+    objc.ArcRuntime,
+    objc.DarwinArc,
+    objc.DarwinAutoreleasePool,
+}
+
+@target(os: "macos")
+@c_fn("xmmanager_on_toggle")
+pub fn on_toggle(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<std.ffi.Ptr<u8>>) {
+    provide { AppKit, objc.Runtime, objc.DarwinAutoreleasePool } { post_click(CLICK_TOGGLE) }
+}
+
+@target(os: "macos")
+@c_fn("xmmanager_on_quit")
+pub fn on_quit(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<std.ffi.Ptr<u8>>) {
+    provide { AppKit, objc.Runtime, objc.DarwinAutoreleasePool } { post_click(CLICK_QUIT) }
+}
+
+priv fn post_click(which: i64) needs { AppKit, objc.AutoreleasePool } {
+    let event = AppKit.make_event(
+        AppKit.event_class(), EVENT_APP_DEFINED, objc.CgPoint.zero(), 0, 0.0, 0, .None, EVENT_SUBTYPE, which, 0,
+    )
+    let app = AppKit.shared_app(AppKit.app_class())
+    AppKit.post_event(app, event, false)
+    objc.end_autoreleased(move app)
+    objc.end_autoreleased(move event)
+}
+
+/// Puts the item in the menu bar and runs until Quit, handing each click and each tick to `m`.
+pub fn run(mut m: Miner) needs {
+    AppKit, objc.Runtime, objc.ObjcArc, objc.AutoreleasePool, ui.desktop.Host,
+    std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio,
+} {
+    let (item, toggle) = objc.with_autorelease_pool({ => build_menu() })
+    while true {
+        let wait: Option<f64> = if m.settling() { .Some(TICK_NS.to_f64() / 1e9) } else { .None }
+        let click = objc.with_autorelease_pool({ => next_click(wait) })
+        if click == CLICK_QUIT { break }
+        let notice = if click == CLICK_TOGGLE { m.toggle() } else { m.tick() }
+        let state: i64 = if m.checked { 1 } else { 0 }
+        objc.with_id(toggle, { id => AppKit.set_state(id, state) })
+        if notice is .Some(n) { notify(m.config.app_log, n) }
+    }
+    m.quit()
+    objc.release(move toggle)
+    objc.release(move item)
+}
+
+/// Says that xmrig is missing. A notification could be lost here: the app exits right after, maybe
+/// before macOS has even asked whether it may notify. An alert waits to be read.
+pub fn alert_missing() needs { AppKit, objc.ObjcArc, objc.AutoreleasePool } {
+    objc.with_autorelease_pool({ =>
+        let app = launch()
+        AppKit.activate(app, true)
+        objc.end_autoreleased(move app)
+        let alert = AppKit.new(AppKit.alert_class())
+        let title = ns_string("XMRig not found")
+        let details = ns_string(
+            "Install with `brew install xmrig`, or set the XMRIG_PATH environment variable to the binary location. See the README.",
+        )
+        objc.with_id(alert, { id =>
+            AppKit.set_message(id, title)
+            AppKit.set_details(id, details)
+            let _ = AppKit.run_modal(id)
+        })
+        objc.end_autoreleased(move title)
+        objc.end_autoreleased(move details)
+        objc.release(move alert)
+    })
+}
+
+/// The shared application, ready to show things without a Dock icon.
+priv fn launch() -> objc.Id<objc.AnyObj> needs { AppKit } {
+    let app = AppKit.shared_app(AppKit.app_class())
+    let _ = AppKit.set_policy(app, POLICY_ACCESSORY)
+    AppKit.finish_launching(app)
+    app
+}
+
+/// The status item and its "Toggle XMRig" entry.
+priv fn build_menu() -> (objc.Retained<objc.AnyObj>, objc.Retained<objc.AnyObj>) needs {
+    AppKit, objc.Runtime, objc.ObjcArc, objc.AutoreleasePool,
+} {
+    let app = launch()
+    let bar = AppKit.system_bar(AppKit.bar_class())
+    let item = AppKit.status_item(bar, VARIABLE_LENGTH)
+    let button = AppKit.button(item)
+    let title = ns_string(APP_NAME)
+    AppKit.set_title(button, title)
+
+    // The actions are added to NSApplication itself, so the app object is their target.
+    let toggle_action = objc_action(c"xmmanagerToggle:", AppKit.on_toggle())
+    let quit_action = objc_action(c"xmmanagerQuit:", AppKit.on_quit())
+    let menu = AppKit.new(AppKit.menu_class())
+    let toggle = objc.with_id(menu, { id =>
+        AppKit.set_autoenables(id, false)
+        AppKit.set_menu(item, id)
+        let toggle = add_entry(id, "Toggle XMRig", toggle_action, app)
+        objc.release(move add_entry(id, "Quit", quit_action, app))
+        toggle
+    })
+    objc.release(move menu)
+    let kept = objc.retain(item)
+    objc.end_autoreleased(move title)
+    objc.end_autoreleased(move button)
+    objc.end_autoreleased(move item)
+    objc.end_autoreleased(move bar)
+    objc.end_autoreleased(move app)
+    (move kept, move toggle)
+}
+
+priv fn objc_action(
+    name: std.ffi.CStr, body: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>,
+) -> objc.ObjcSel needs { AppKit, objc.Runtime } {
+    let sel = objc.Runtime.sel_register(name)
+    let _ = AppKit.add_method(AppKit.app_class(), sel, body, c"v@:@")
+    sel
+}
+
+priv fn add_entry(
+    menu: objc.Id<objc.AnyObj>, title: str, action: objc.ObjcSel, target: objc.Id<objc.AnyObj>,
+) -> objc.Retained<objc.AnyObj> needs { AppKit, objc.ObjcArc, objc.AutoreleasePool } {
+    let text = ns_string(title)
+    let key = ns_string("")
+    let entry = AppKit.add_item(menu, text, action, key)
+    AppKit.set_target(entry, target)
+    let kept = objc.retain(entry)
+    objc.end_autoreleased(move entry)
+    objc.end_autoreleased(move key)
+    objc.end_autoreleased(move text)
+    kept
+}
+
+/// Handles one AppKit event, waiting at most `wait` seconds for it, or for as long as it takes.
+/// Answers which entry was clicked, or 0.
+priv fn next_click(wait: Option<f64>) -> i64 needs { AppKit, objc.AutoreleasePool } {
+    let app = AppKit.shared_app(AppKit.app_class())
+    let until = match wait {
+        .Some(seconds) => AppKit.date_in(AppKit.date_class(), seconds)
+        .None => AppKit.never(AppKit.date_class())
+    }
+    // The value of NSDefaultRunLoopMode.
+    let mode = ns_string("kCFRunLoopDefaultMode")
+    let got = AppKit.next_event(app, std.u64.MAX, until, mode, true)
+    let click = match move got {
+        .None => 0i64
+        .Some(event) => {
+            let ours = AppKit.event_type(event) == EVENT_APP_DEFINED && AppKit.event_subtype(event) == EVENT_SUBTYPE
+            let click = if ours { AppKit.event_data1(event) } else {
+                AppKit.send_event(app, event)
+                0i64
+            }
+            objc.end_autoreleased(move event)
+            click
+        }
+    }
+    objc.end_autoreleased(move mode)
+    objc.end_autoreleased(move until)
+    objc.end_autoreleased(move app)
+    click
+}
+
+priv fn ns_string(text: str) -> objc.Id<objc.AnyObj> needs { AppKit } {
+    provide { std.mem.Arena } {
+        // Every caller passes text of our own, which holds no NUL.
+        let raw = try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => c"" }
+        AppKit.string(AppKit.string_class(), raw)
+    }
+}
+
+/// Shows `n`. macOS asks for permission the first time; after a refusal the log still has the news.
+priv fn notify(app_log: str, n: Notice) needs { ui.desktop.Host, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    try {
+        ui.desktop.notify(ui.desktop.Notification {
+            title: APP_NAME, subtitle: .Some(n.subtitle.clone()), body: n.body.clone(),
+        })?
+    } catch {
+        e => log(app_log, "ERROR", "Could not show a notification: $e")
+    }
+}

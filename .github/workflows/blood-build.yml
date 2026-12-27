@@ -1,0 +1,41 @@
+name: Blood port
+
+on:
+  push:
+    paths: [ 'xmmanager-blood/**', '.github/workflows/blood-build.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: xmmanager-blood
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood 0.0.25
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz
+          echo "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood test
+      - run: sh bundle.sh
+      - name: Open the app with a stand-in for xmrig
+        run: |
+          printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/xmrig"
+          chmod +x "$RUNNER_TEMP/xmrig"
+          open --env XMRIG_PATH="$RUNNER_TEMP/xmrig" "build/XMManager Blood.app"
+          sleep 5
+          cat ~/Library/Logs/XMManager-Blood.log
+          pgrep -l xmmanager
+      - run: hdiutil create -volname "XMManager Blood" -srcfolder "build/XMManager Blood.app" -ov -format UDZO XMManager-Blood.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: XMManager-Blood
+          path: xmmanager-blood/XMManager-Blood.dmg
+          archive: false

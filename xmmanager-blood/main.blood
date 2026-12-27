@@ -1,0 +1,42 @@
+/// XMManager: toggles XMRig from the macOS menu bar.
+namespace xmmanager
+
+pub fn main() -> u8 {
+    if !(std.os.target() is .MacOs) {
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("XMManager runs on macOS only") }
+        return 1
+    }
+    provide {
+        std.sys.Host, std.sys.ProcSys, FileAccess, Cocoa, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+    } {
+        let .Some(home) = std.sys.Env.var("HOME") else {
+            std.sys.Stdio.eprintln("XMManager: HOME is not set")
+            return 1
+        }
+        let logs = "$home/Library/Logs"
+        let program = try {
+            std.sys.Fs.make_dir_all(logs)?
+            std.sys.Process.self_path()?
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("XMManager: $path: $kind")
+                return 1
+            }
+        }
+        let app_log = std.path.join(logs, LOG_NAME)
+        log(app_log, "INFO", "Initialized logger")
+        match find_miner(candidates(std.sys.Env.var("XMRIG_PATH"), home, program)) {
+            .Some(miner) => {
+                log(app_log, "INFO", "Found xmrig at $miner")
+                let m = Miner.new(move Config.new(miner, home, logs))
+                run(mut m)
+            }
+            .None => {
+                log(app_log, "ERROR", "XMRig not found. Install via `brew install xmrig` or set the XMRIG_PATH environment variable.")
+                alert_missing()
+            }
+        }
+        log(app_log, "INFO", "Exiting...")
+        0
+    }
+}

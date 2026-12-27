@@ -1,0 +1,7 @@
+/// Names that keep this build apart from the Python app, so both can be installed and neither
+/// writes over the other's logs. To replace the Python app, drop the suffix here and in bundle.sh.
+namespace xmmanager
+
+pub const APP_NAME: str = "XMManager Blood"
+pub const LOG_NAME: str = "XMManager-Blood.log"
+pub const MINER_LOG_NAME: str = "xmrig-Blood.log"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds "XMManager Blood.app" in xmmanager-blood/build. Needs macOS 15+ on Apple silicon, Blood 0.0.25 and
+# the Xcode command line tools.
+set -eu
+cd "$(dirname "$0")"
+app="build/XMManager Blood.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS"
+blood build -o "$app/Contents/MacOS/xmmanager"
+cp Info.plist "$app/Contents/Info.plist"
+# An ad-hoc signature of the whole bundle: macOS ties the notification permission to it.
+codesign --force --sign - "$app"
+echo "built xmmanager-blood/$app"

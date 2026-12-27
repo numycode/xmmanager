@@ -1,0 +1,227 @@
+/// The app's logic against real processes: shell scripts stand in for xmrig, never a real miner.
+namespace xmmanager
+
+bundle Machine = { std.sys.Host, std.sys.ProcSys, FileAccess }
+
+/// Prints its arguments, pid and process group, then runs until it is told to stop.
+const OBEDIENT: str = "echo \"args $*\"\necho ids $$$$ `ps -o pgid= -p $$$$`\necho err >&2\nexec sleep 600\n"
+/// Ignores SIGTERM.
+const STUBBORN: str = "trap '' TERM\necho ready\nwhile :; do sleep 0.1; done\n"
+
+priv fn script(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let path = "$dir/xmrig"
+    std.sys.write_text(path, "#!/bin/sh\n$body")?
+    let chmod = std.sys.command("chmod")
+    std.sys.arg(mut chmod, "755")
+    std.sys.arg(mut chmod, path)
+    let _ = std.sys.Process.run(chmod)?
+    path
+}
+
+/// Ticks as the event loop does until nothing is settling, and answers the last notice.
+priv fn settle(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio } {
+    let last: Option<Notice> = .None
+    while m.settling() {
+        let got = m.tick()
+        if got is .Some(_) { last = move got }
+        std.time.sleep(std.time.millis(10))
+    }
+    last
+}
+
+/// Waits up to five seconds for the stand-in to have written `text`.
+priv fn await_text(path: str, text: str) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    for _ in 0..500 {
+        if (std.sys.Fs.read_text(path) ?? "").contains(text) { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+priv fn exists(pid: i32) -> bool needs { std.sys.Process } {
+    (try std.sys.Process.kill(pid.to_u64(), 0)).is_ok()
+}
+
+test "a start runs xmrig with its arguments, in a session of its own, with the log emptied first" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, OBEDIENT)?, home, home))
+        std.sys.write_text(m.config.miner_log, "left over from last time\n")?
+
+        assert m.toggle() is .None
+        assert m.checked && m.settling()
+        let pid = m.pid
+        defer { m.quit() }
+        assert await_text(m.config.miner_log, "err")
+        let out = std.sys.Fs.read_text(m.config.miner_log)?
+        assert !out.contains("left over")
+        assert out.contains("args --cpu-priority=0 --config=$home/.xmrig.json --log-file=$home/xmrig-Blood.log\n")
+        assert out.contains("ids $pid $pid\n")
+
+        assert settle(mut m) is .None
+        assert m.phase == .Running && m.checked
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains(" INFO xmmanager: Started XMRig\n")
+    }
+}
+
+test "a second click stops xmrig, unchecks the item and leaves no process" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, OBEDIENT)?, home, home))
+        assert m.toggle() is .None
+        let pid = m.pid
+        assert await_text(m.config.miner_log, "err")
+
+        assert m.toggle() is .None
+        assert m.phase is .Stopping { killed: false, .. }
+        // Clicks while it stops do nothing.
+        assert m.toggle() is .None && m.pid == pid
+        assert settle(mut m) is .None
+        assert !m.checked && m.phase == .Idle && !exists(pid)
+        let text = std.sys.Fs.read_text(m.config.app_log)?
+        assert text.contains("INFO xmmanager: Stopped XMRig\n") && !text.contains("SIGKILL")
+
+        // And it starts again.
+        assert m.toggle() is .None
+        assert m.checked && m.pid != pid
+        m.quit()
+    }
+}
+
+test "an xmrig that ignores SIGTERM is killed after three seconds" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, STUBBORN)?, home, home))
+        assert m.toggle() is .None
+        let pid = m.pid
+        assert await_text(m.config.miner_log, "ready")
+        let began = std.sys.Clock.now()
+        assert m.toggle() is .None
+        assert settle(mut m) is .None
+        let took = std.sys.Clock.now() - began
+        assert took >= 3_000_000_000 && took < 4_500_000_000
+        assert !exists(pid) && !m.checked
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains("WARNING xmmanager: xmrig did not exit after SIGTERM, sending SIGKILL\n")
+    }
+}
+
+test "Quit waits for xmrig to go, killing one that ignores SIGTERM after a second" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, STUBBORN)?, home, home))
+        assert m.toggle() is .None
+        let pid = m.pid
+        assert await_text(m.config.miner_log, "ready")
+        let began = std.sys.Clock.now()
+        m.quit()
+        let took = std.sys.Clock.now() - began
+        assert took >= 1_000_000_000 && took < 2_000_000_000
+        assert !exists(pid)
+        // Nothing running: nothing to signal and nothing to log.
+        let before = std.sys.Fs.read_text(m.config.app_log)?
+        m.quit()
+        assert std.sys.Fs.read_text(m.config.app_log)? == before
+    }
+}
+
+test "an xmrig that exits at once is reported with its code" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, "exit 3\n")?, home, home))
+        assert m.toggle() is .None
+        let .Some(notice) = settle(mut m) else { return assert false }
+        assert notice.subtitle == "XMRig stopped unexpectedly"
+        assert notice.body == "Exited with code 3. Check XMManager-Blood.log in ~/Library/Logs."
+        assert !m.checked && m.pid == 0
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains("ERROR xmmanager: xmrig exited immediately with code 3\n")
+    }
+}
+
+test "an xmrig that dies later is noticed on the next click, which does not restart it" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, OBEDIENT)?, home, home))
+        assert m.toggle() is .None
+        assert settle(mut m) is .None
+        std.sys.Process.kill(m.pid.to_u64(), std.sys.SIGKILL)?
+        while std.sys.peek_child_exit(m.pid)? is .None { std.time.sleep(std.time.millis(5)) }
+        let .Some(notice) = m.toggle() else { return assert false }
+        assert notice.subtitle == "XMRig stopped unexpectedly"
+        assert !m.checked && m.pid == 0 && m.phase == .Idle
+    }
+}
+
+test "a program that cannot start is reported and leaves the item unchecked" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new("$home/missing", home, home))
+        let .Some(notice) = m.toggle() else { return assert false }
+        assert notice.subtitle == "Failed to start XMRig"
+        assert !m.checked && !m.settling()
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains("ERROR xmmanager: Error starting xmrig: ")
+    }
+}
+
+test "xmrig is looked for in the documented order" {
+    let fixed = "/opt/homebrew/bin/xmrig /usr/local/bin/xmrig /opt/local/bin/xmrig /Users/me/.local/bin/xmrig /Users/me/bin/xmrig"
+    assert std.text.join(candidates(.Some("/x/xmrig"), "/Users/me", "/Applications/XMManager Blood.app/Contents/MacOS/xmmanager"), " ")
+        == "/x/xmrig $fixed /Applications/xmrig"
+    assert std.text.join(candidates(.None, "/Users/me", "/src/build/xmmanager"), " ") == "$fixed /src/build/xmrig"
+    assert candidates(.Some(""), "/Users/me", "/src/xmmanager").len() == 6
+}
+
+test "only an executable file counts as xmrig, and a Homebrew-style link does" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let real = script(home, OBEDIENT)?
+        std.sys.Fs.symlink(real, "$home/link")?
+        std.sys.write_text("$home/plain", "not a program")?
+        assert is_program(real) && is_program("$home/link")
+        assert !is_program("$home/plain") && !is_program(home) && !is_program("$home/none") && !is_program("a\0b")
+        assert find_miner(["$home/none", "$home/plain", home.clone(), "$home/link", real]) == .Some("$home/link")
+        assert find_miner(["$home/none"]) is .None
+    }
+}
+
+test "the log rolls over at 1 MB and keeps two backups" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/app.log"
+        let big: Vec<u8> = Vec.filled<u8>(LOG_MAX_BYTES - 10, 'x')
+        log(path, "INFO", "first")
+        assert !std.sys.Fs.exists("$path.1")?
+        for round in ["one", "two", "three"] {
+            std.sys.Fs.write(path, big.clone())?
+            log(path, "INFO", round)
+            let now = std.sys.Fs.read_text(path)?
+            assert now.ends_with(" INFO xmmanager: $round\n") && now.len() < 100
+            assert std.sys.Fs.stat("$path.1")?.len == LOG_MAX_BYTES - 10
+        }
+        assert std.sys.Fs.stat("$path.2")?.len == LOG_MAX_BYTES - 10
+        assert !std.sys.Fs.exists("$path.3")?
+    }
+}
+
+test "log lines look like Python's" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Stdio.Null } {
+        log("/app.log", "INFO", "hello")
+        assert std.sys.Fs.read_text("/app.log")? == "1970-01-01 00:00:00,000 INFO xmmanager: hello\n"
+    }
+}

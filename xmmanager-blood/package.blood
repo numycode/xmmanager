@@ -1,0 +1,55 @@
+/// XMManager in Blood: a macOS menu bar toggle for XMRig. The Python app one folder up is the
+/// released version; this port sits beside it.
+Package {
+    name: "xmmanager"
+    entry: "xmmanager.main"
+    toolchain: "0.0.25"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "objc", source: .Blood, caps: [], allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, caps: [], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "access",
+            "class_addMethod",
+            "xmmanager_on_toggle",
+            "xmmanager_on_quit",
+            "NSAlert",
+            "NSApplication",
+            "NSDate",
+            "NSEvent",
+            "NSMenu",
+            "NSStatusBar",
+            "NSString",
+            "activateIgnoringOtherApps:",
+            "addItemWithTitle:action:keyEquivalent:",
+            "button",
+            "data1",
+            "dateWithTimeIntervalSinceNow:",
+            "distantFuture",
+            "finishLaunching",
+            "new",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:",
+            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:",
+            "postEvent:atStart:",
+            "runModal",
+            "sendEvent:",
+            "setActivationPolicy:",
+            "setAutoenablesItems:",
+            "setInformativeText:",
+            "setMenu:",
+            "setMessageText:",
+            "setState:",
+            "setTarget:",
+            "setTitle:",
+            "sharedApplication",
+            "statusItemWithLength:",
+            "stringWithUTF8String:",
+            "subtype",
+            "systemStatusBar",
+            "type",
+        ]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}
