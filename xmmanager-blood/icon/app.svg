@@ -1,15 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#19c2a0"/>
-      <stop offset="1" stop-color="#0a5f78"/>
+      <stop offset="0" stop-color="#3a3640"/>
+      <stop offset="1" stop-color="#17151b"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc15a"/>
+      <stop offset="1" stop-color="#f0641e"/>
     </linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
-  <!-- An M whose legs are two sliders. -->
-  <g fill="none" stroke="#fff" stroke-width="116" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M332 700V324L512 540L692 324V700"/>
+  <!-- A processor and its pins, with a pickaxe cut into it. -->
+  <path d="M392 246V778M512 246V778M632 246V778M246 392H778M246 512H778M246 632H778" stroke="#c9873f" stroke-width="44" stroke-linecap="round"/>
+  <rect x="306" y="306" width="412" height="412" rx="72" fill="url(#chip)"/>
+  <g transform="translate(328 334) scale(3.6)">
+    <path d="M24 78L64 38" stroke="#1d1a21" stroke-width="11" stroke-linecap="round"/>
+    <path d="M26 20Q84 10 82 74Q68 36 26 20Z" fill="#1d1a21" stroke="#1d1a21" stroke-width="5" stroke-linejoin="round"/>
   </g>
-  <circle cx="332" cy="664" r="34" fill="#0c7484"/>
-  <circle cx="692" cy="468" r="34" fill="#129787"/>
 </svg>
