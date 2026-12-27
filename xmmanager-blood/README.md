@@ -4,7 +4,7 @@ A port of XMManager to [Blood](https://github.com/anomalyco/blood). The Python a
 
 **AI notice:** the whole Blood version (code, tests, build script, CI job and this page) was written by AI (Claude), as a port of `main.py`.
 
-**Status:** not run on a Mac yet. The process handling, xmrig search and logs are tested on Linux with shell scripts in place of xmrig, and match the Python version there. The menu bar, alert and notification code compiles for macOS on Apple silicon but has not run. Blood is pre-alpha, so expect breakage when it updates; `package.blood` pins 0.0.25.
+**Status:** early. The `Blood port` CI job runs it on macOS 26 with shell scripts in place of xmrig: starting, stopping and Quit through the real menu, the missing-xmrig alert, and macOS asking to allow its notifications. A notification itself has not been seen on screen, and it has not run with a real miner. On Linux the process handling, xmrig search and logs match the Python version. Blood is pre-alpha, so expect breakage when it updates; `package.blood` pins 0.0.25.
 
 ## Build
 
@@ -33,6 +33,7 @@ open --env XMRIG_PATH=/tmp/xmrig "build/XMManager Blood.app"
 - `miner.blood`: starting, watching and stopping xmrig
 - `find.blood`: where xmrig is looked for
 - `log.blood`: the log file and its rotation
+- `menu-test.sh`: drives the built app through its menu, as CI does
 - `names.blood`: the app and log names that keep it apart from the Python app
 
 ## Different from the Python version

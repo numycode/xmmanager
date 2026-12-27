@@ -40,7 +40,7 @@ jobs:
           grep -q "XMRig not found" build/alert.txt
           sleep 2
           ! pgrep xmmanager
-      - name: See a notification when xmrig exits at once
+      - name: See macOS ask to allow notifications when xmrig exits at once
         run: |
           printf '#!/bin/sh\nexit 3\n' > "$RUNNER_TEMP/xmrig"
           open --env XMRIG_PATH="$RUNNER_TEMP/xmrig" "build/XMManager Blood.app"
@@ -49,8 +49,7 @@ jobs:
             -e 'ignoring application responses' -e 'click' -e 'end ignoring' -e 'delay 1' -e 'click menu item 1 of menu 1' -e 'end tell'
           sleep 4
           tail -2 ~/Library/Logs/XMManager-Blood.log
-          osascript -e 'tell application "System Events" to get entire contents of every window of process "NotificationCenter"' || true
-          log show --last 1m --style compact --predicate 'process == "usernoted" AND eventMessage CONTAINS "xmmanager"' | cut -c1-260 | head -30
+          log show --last 1m --style compact --predicate 'process == "usernoted"' | grep 'Presenting.*xmmanager.blood'
           pkill xmmanager
       - uses: actions/upload-artifact@v7
         if: always()
