@@ -22,6 +22,7 @@ pub extern service AppKit {
     @objc_class("NSApplication") fn app_class() -> objc.ObjcClass
     @objc_class("NSDate") fn date_class() -> objc.ObjcClass
     @objc_class("NSEvent") fn event_class() -> objc.ObjcClass
+    @objc_class("NSImage") fn image_class() -> objc.ObjcClass
     @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
     @objc_class("NSStatusBar") fn bar_class() -> objc.ObjcClass
     @objc_class("NSString") fn string_class() -> objc.ObjcClass
@@ -53,6 +54,10 @@ pub extern service AppKit {
     @objc("statusItemWithLength:") fn status_item(bar: objc.Id<objc.AnyObj>, length: f64) -> objc.Id<objc.AnyObj>
     @objc("button") fn button(item: objc.Id<objc.AnyObj>) -> objc.Id<objc.AnyObj>
     @objc("setTitle:") fn set_title(button: objc.Id<objc.AnyObj>, title: objc.Id<objc.AnyObj>)
+    @objc("imageNamed:") fn image_named(cls: objc.ObjcClass, name: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
+    @objc("setImage:") fn set_image(button: objc.Id<objc.AnyObj>, image: objc.Id<objc.AnyObj>)
+    @objc("setToolTip:") fn set_tool_tip(button: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
+    @objc("setAccessibilityLabel:") fn set_label(button: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
     @objc("setMenu:") fn set_menu(item: objc.Id<objc.AnyObj>, menu: objc.Id<objc.AnyObj>)
     @objc("setAutoenablesItems:") fn set_autoenables(menu: objc.Id<objc.AnyObj>, on: bool)
     @objc("addItemWithTitle:action:keyEquivalent:")
@@ -161,7 +166,19 @@ priv fn build_menu() -> (objc.Retained<objc.AnyObj>, objc.Retained<objc.AnyObj>)
     let item = AppKit.status_item(bar, VARIABLE_LENGTH)
     let button = AppKit.button(item)
     let title = ns_string(APP_NAME)
-    AppKit.set_title(button, title)
+    AppKit.set_tool_tip(button, title)
+    AppKit.set_label(button, title)
+    // "Template" at the end of the name has AppKit recolor the image to suit the menu bar.
+    let icon = ns_string("MenuTemplate")
+    match move AppKit.image_named(AppKit.image_class(), icon) {
+        .Some(image) => {
+            AppKit.set_image(button, image)
+            objc.end_autoreleased(move image)
+        }
+        // Run outside its .app, the program has no images.
+        .None => AppKit.set_title(button, title)
+    }
+    objc.end_autoreleased(move icon)
 
     // The actions are added to NSApplication itself, so the app object is their target.
     let toggle_action = objc_action(c"xmmanagerToggle:", AppKit.on_toggle())

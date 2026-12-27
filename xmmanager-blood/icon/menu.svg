@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
+  <!-- The app icon's M alone, in black: macOS recolors it to suit the menu bar. -->
+  <clipPath id="holes" clip-rule="evenodd">
+    <path clip-rule="evenodd" d="M0 0H18V18H0ZM2.4 13a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0ZM13.4 7.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0Z"/>
+  </clipPath>
+  <g clip-path="url(#holes)">
+    <path d="M3.5 14.3V3.7L9 10.3L14.5 3.7V14.3" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

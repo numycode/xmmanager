@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleExecutable</key>
 	<string>xmmanager</string>
+	<key>CFBundleIconFile</key>
+	<string>XMManager</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.numycode.xmmanager.blood</string>
 	<key>CFBundleInfoDictionaryVersion</key>

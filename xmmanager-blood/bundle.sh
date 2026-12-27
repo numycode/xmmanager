@@ -5,9 +5,10 @@ set -eu
 cd "$(dirname "$0")"
 app="build/XMManager Blood.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build -o "$app/Contents/MacOS/xmmanager"
 cp Info.plist "$app/Contents/Info.plist"
+cp icon/XMManager.icns icon/MenuTemplate*.png "$app/Contents/Resources/"
 # An ad-hoc signature of the whole bundle: macOS ties the notification permission to it.
 codesign --force --sign - "$app"
 echo "built xmmanager-blood/$app"

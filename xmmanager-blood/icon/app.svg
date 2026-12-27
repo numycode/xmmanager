@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#19c2a0"/>
+      <stop offset="1" stop-color="#0a5f78"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <!-- An M whose legs are two sliders. -->
+  <g fill="none" stroke="#fff" stroke-width="116" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M332 700V324L512 540L692 324V700"/>
+  </g>
+  <circle cx="332" cy="664" r="34" fill="#0c7484"/>
+  <circle cx="692" cy="468" r="34" fill="#129787"/>
+</svg>

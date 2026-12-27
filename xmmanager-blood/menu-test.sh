@@ -11,6 +11,7 @@ on run argv
     tell application "System Events"
         set app_ to first process whose bundle identifier is "dev.numycode.xmmanager.blood"
         set icon to menu bar item 1 of last menu bar of app_
+        if item 1 of (get size of icon) > 60 then error "the menu bar shows the name, not the icon"
         ignoring application responses
             click icon
         end ignoring
