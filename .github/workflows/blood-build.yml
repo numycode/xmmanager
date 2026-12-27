@@ -31,6 +31,27 @@ jobs:
           printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/xmrig"
           chmod +x "$RUNNER_TEMP/xmrig"
           sh menu-test.sh "$RUNNER_TEMP/xmrig"
+      - name: See the alert when xmrig is missing
+        run: |
+          open "build/XMManager Blood.app"
+          sleep 4
+          osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "dev.numycode.xmmanager.blood")' \
+            -e 'set seen to value of every static text of window 1' -e 'click button 1 of window 1' -e 'return seen' -e 'end tell' | tee build/alert.txt
+          grep -q "XMRig not found" build/alert.txt
+          sleep 2
+          ! pgrep xmmanager
+      - name: See a notification when xmrig exits at once
+        run: |
+          printf '#!/bin/sh\nexit 3\n' > "$RUNNER_TEMP/xmrig"
+          open --env XMRIG_PATH="$RUNNER_TEMP/xmrig" "build/XMManager Blood.app"
+          sleep 4
+          osascript -e 'tell application "System Events" to tell menu bar item 1 of last menu bar of (first process whose bundle identifier is "dev.numycode.xmmanager.blood")' \
+            -e 'ignoring application responses' -e 'click' -e 'end ignoring' -e 'delay 1' -e 'click menu item 1 of menu 1' -e 'end tell'
+          sleep 4
+          tail -2 ~/Library/Logs/XMManager-Blood.log
+          osascript -e 'tell application "System Events" to get entire contents of every window of process "NotificationCenter"' || true
+          log show --last 1m --style compact --predicate 'process == "usernoted" AND eventMessage CONTAINS "xmmanager"' | cut -c1-260 | head -30
+          pkill xmmanager
       - uses: actions/upload-artifact@v7
         if: always()
         with:
