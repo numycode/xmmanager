@@ -4,7 +4,7 @@ A port of XMManager to [Blood](https://github.com/anomalyco/blood). The Python a
 
 **AI notice:** the whole Blood version (code, tests, icons, build script, CI job and this page) was written by AI (Claude), as a port of `main.py`.
 
-**Status:** early. The `Blood port` CI job runs it on macOS 26 with shell scripts in place of xmrig: starting, stopping and Quit through the real menu, the missing-xmrig alert, and macOS asking to allow its notifications. A notification itself has not been seen on screen, and it has not run with a real miner. On Linux the process handling, xmrig search and logs match the Python version. Blood is pre-alpha, so expect breakage when it updates; `package.blood` pins 0.0.25.
+**Status:** early. The `Blood port` CI job runs it on macOS 26 with shell scripts in place of xmrig: starting, stopping, both logs and Quit through the real menu, macOS quitting the app, the app being killed, the missing-xmrig alert, and macOS asking to allow its notifications. CI has not seen a notification on screen or run a real miner. On Linux the process handling, xmrig search and logs match the Python version. Blood is pre-alpha, so expect breakage when it updates; `package.blood` pins 0.0.25.
 
 ## Build
 
@@ -41,9 +41,20 @@ open --env XMRIG_PATH=/tmp/xmrig "build/XMManager Blood.app"
 
 - **Missing xmrig** shows an alert that waits for OK, then quits. The Python app sends a notification and quits, but the current notification system could lose it, since the app is gone before macOS asks for permission.
 - **The menu bar** shows an icon instead of the name.
+- **Open XMRig Log** and **Open XMManager Log** in the menu open the logs in Console, or whichever app opens `.log` files.
+- **An xmrig that dies** is noticed within two seconds. The Python app notices on the next click.
 - **Notifications** use the UserNotifications framework, not the deprecated `NSUserNotification` that rumps uses. macOS asks for permission the first time one is sent. If it is refused, the log still has the news.
 - **Stopping** runs on a timer in the event loop, not a second thread. Clicks during a stop are ignored. If the menu is held open during a stop, the check mark and the switch to `SIGKILL` wait until it closes.
 - **Logs** are `~/Library/Logs/XMManager-Blood.log` and `xmrig-Blood.log`.
 - **Apple silicon only:** Blood can't be built on Intel Macs.
 
-The same in both: xmrig keeps running if the app is force-quit, crashes or is ended by a logout, because only the Quit menu item stops it.
+- **When the app ends without Quit:** if macOS quits it (a logout, say), it stops xmrig first. If it is killed or crashes, xmrig keeps running until the app is next opened, which stops it.
+- **`"background": true`** in the xmrig config can't work here, because xmrig then leaves the app's control. It is stopped and the log says why.
+- **`XMRIG_PATH`** has to be a full path.
+
+## Security
+
+- The app opens no network connections, needs no admin rights and runs as you. It starts only the xmrig it finds, plus macOS's own `open` and `pkill`.
+- It runs whatever program is at the places `find.blood` lists. The last one is the folder the app is in, so keep the app in Applications, not Downloads.
+- It is signed ad hoc, with the hardened runtime on, but not notarized, which needs a paid Apple developer account. macOS therefore can't tell you who built a copy: use only one from this repository's own CI, or build it yourself.
+- The xmrig log starts over at each start, but one very long run can still grow it without limit.

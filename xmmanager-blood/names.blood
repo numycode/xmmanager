@@ -5,3 +5,7 @@ namespace xmmanager
 pub const APP_NAME: str = "XMManager Blood"
 pub const LOG_NAME: str = "XMManager-Blood.log"
 pub const MINER_LOG_NAME: str = "xmrig-Blood.log"
+
+/// Menu entries that notifications also name.
+pub const OPEN_MINER_LOG: str = "Open XMRig Log"
+pub const OPEN_APP_LOG: str = "Open XMManager Log"

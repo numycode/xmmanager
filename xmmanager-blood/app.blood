@@ -1,6 +1,6 @@
 /// The menu bar item and its event loop, straight on AppKit.
 ///
-/// AppKit calls the two `@c_fn` actions below, which only post an event back to the app. The loop
+/// AppKit calls the `@c_fn` actions below, which only post an event back to the app. The loop
 /// in `run` picks it up, so all the state stays in one place with no globals.
 namespace xmmanager
 
@@ -10,6 +10,8 @@ const EVENT_SUBTYPE: i16 = 0x584D
 
 const CLICK_TOGGLE: i64 = 1
 const CLICK_QUIT: i64 = 2
+const CLICK_MINER_LOG: i64 = 3
+const CLICK_APP_LOG: i64 = 4
 
 /// `NSApplicationActivationPolicyAccessory`: a menu bar app, with no Dock icon.
 const POLICY_ACCESSORY: i64 = 1
@@ -24,6 +26,7 @@ pub extern service AppKit {
     @objc_class("NSEvent") fn event_class() -> objc.ObjcClass
     @objc_class("NSImage") fn image_class() -> objc.ObjcClass
     @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
+    @objc_class("NSNotificationCenter") fn center_class() -> objc.ObjcClass
     @objc_class("NSStatusBar") fn bar_class() -> objc.ObjcClass
     @objc_class("NSString") fn string_class() -> objc.ObjcClass
 
@@ -65,6 +68,10 @@ pub extern service AppKit {
     @objc("setTarget:") fn set_target(item: objc.Id<objc.AnyObj>, target: objc.Id<objc.AnyObj>)
     @objc("setState:") fn set_state(item: objc.Id<objc.AnyObj>, state: i64)
 
+    @objc("defaultCenter") fn center(cls: objc.ObjcClass) -> objc.Id<objc.AnyObj>
+    @objc("addObserver:selector:name:object:")
+    fn observe(center: objc.Id<objc.AnyObj>, observer: objc.Id<objc.AnyObj>, action: objc.ObjcSel, name: objc.Id<objc.AnyObj>, from: Option<std.ffi.Ptr<u8>>)
+
     @objc("setMessageText:") fn set_message(alert: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
     @objc("setInformativeText:") fn set_details(alert: objc.Id<objc.AnyObj>, text: objc.Id<objc.AnyObj>)
     @objc("runModal") fn run_modal(alert: objc.Id<objc.AnyObj>) -> i64
@@ -72,6 +79,9 @@ pub extern service AppKit {
     fn add_method(cls: objc.ObjcClass, name: objc.ObjcSel, body: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("xmmanager_on_toggle") fn on_toggle() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("xmmanager_on_quit") fn on_quit() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("xmmanager_on_miner_log") fn on_miner_log() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("xmmanager_on_app_log") fn on_app_log() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("xmmanager_on_terminate") fn on_terminate() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> ()>
 }
 
 /// Everything the menu bar code needs from the Objective-C runtime.
@@ -96,6 +106,25 @@ pub fn on_quit(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<st
     provide { AppKit, objc.Runtime, objc.DarwinAutoreleasePool } { post_click(CLICK_QUIT) }
 }
 
+@target(os: "macos")
+@c_fn("xmmanager_on_miner_log")
+pub fn on_miner_log(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<std.ffi.Ptr<u8>>) {
+    provide { AppKit, objc.Runtime, objc.DarwinAutoreleasePool } { post_click(CLICK_MINER_LOG) }
+}
+
+@target(os: "macos")
+@c_fn("xmmanager_on_app_log")
+pub fn on_app_log(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<std.ffi.Ptr<u8>>) {
+    provide { AppKit, objc.Runtime, objc.DarwinAutoreleasePool } { post_click(CLICK_APP_LOG) }
+}
+
+/// macOS is ending the app itself. It exits once this returns, so xmrig has to be gone by then.
+@target(os: "macos")
+@c_fn("xmmanager_on_terminate")
+pub fn on_terminate(_self: std.ffi.Ptr<u8>, _cmd: std.ffi.Ptr<u8>, _sender: Option<std.ffi.Ptr<u8>>) {
+    provide { std.sys.Host, std.sys.ProcSys } { stop_children() }
+}
+
 priv fn post_click(which: i64) needs { AppKit, objc.AutoreleasePool } {
     let event = AppKit.make_event(
         AppKit.event_class(), EVENT_APP_DEFINED, objc.CgPoint.zero(), 0, 0.0, 0, .None, EVENT_SUBTYPE, which, 0,
@@ -113,9 +142,11 @@ pub fn run(mut m: Miner) needs {
 } {
     let (item, toggle) = objc.with_autorelease_pool({ => build_menu() })
     while true {
-        let wait: Option<f64> = if m.settling() { .Some(TICK_NS.to_f64() / 1e9) } else { .None }
+        let wait: Option<f64> = if m.tick_after() is .Some(ns) { .Some(ns.to_f64() / 1e9) } else { .None }
         let click = objc.with_autorelease_pool({ => next_click(wait) })
         if click == CLICK_QUIT { break }
+        if click == CLICK_MINER_LOG { show_log(m.config, m.config.miner_log) }
+        if click == CLICK_APP_LOG { show_log(m.config, m.config.app_log) }
         let notice = if click == CLICK_TOGGLE { m.toggle() } else { m.tick() }
         let state: i64 = if m.checked { 1 } else { 0 }
         objc.with_id(toggle, { id => AppKit.set_state(id, state) })
@@ -124,6 +155,14 @@ pub fn run(mut m: Miner) needs {
     m.quit()
     objc.release(move toggle)
     objc.release(move item)
+}
+
+priv fn show_log(config: Config, path: str) needs { ui.desktop.Host, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let opened: Option<()> = try open_log(path)
+    if opened is .None {
+        log(config.app_log, "ERROR", "Could not open $path")
+        notify(config.app_log, Notice { subtitle: "Could not open the log", body: "It is in ~/Library/Logs." })
+    }
 }
 
 /// Says that xmrig is missing. A notification could be lost here: the app exits right after, maybe
@@ -157,7 +196,7 @@ priv fn launch() -> objc.Id<objc.AnyObj> needs { AppKit } {
     app
 }
 
-/// The status item and its "Toggle XMRig" entry.
+/// The status item and its "Toggle XMRig" entry. Also has macOS call `on_terminate`.
 priv fn build_menu() -> (objc.Retained<objc.AnyObj>, objc.Retained<objc.AnyObj>) needs {
     AppKit, objc.Runtime, objc.ObjcArc, objc.AutoreleasePool,
 } {
@@ -183,11 +222,20 @@ priv fn build_menu() -> (objc.Retained<objc.AnyObj>, objc.Retained<objc.AnyObj>)
     // The actions are added to NSApplication itself, so the app object is their target.
     let toggle_action = objc_action(c"xmmanagerToggle:", AppKit.on_toggle())
     let quit_action = objc_action(c"xmmanagerQuit:", AppKit.on_quit())
+    let miner_log_action = objc_action(c"xmmanagerMinerLog:", AppKit.on_miner_log())
+    let app_log_action = objc_action(c"xmmanagerAppLog:", AppKit.on_app_log())
+    let center = AppKit.center(AppKit.center_class())
+    let ending = ns_string("NSApplicationWillTerminateNotification")
+    AppKit.observe(center, app, objc_action(c"xmmanagerTerminate:", AppKit.on_terminate()), ending, .None)
+    objc.end_autoreleased(move ending)
+    objc.end_autoreleased(move center)
     let menu = AppKit.new(AppKit.menu_class())
     let toggle = objc.with_id(menu, { id =>
         AppKit.set_autoenables(id, false)
         AppKit.set_menu(item, id)
         let toggle = add_entry(id, "Toggle XMRig", toggle_action, app)
+        objc.release(move add_entry(id, OPEN_MINER_LOG, miner_log_action, app))
+        objc.release(move add_entry(id, OPEN_APP_LOG, app_log_action, app))
         objc.release(move add_entry(id, "Quit", quit_action, app))
         toggle
     })

@@ -13,8 +13,9 @@ const TOGGLE_KILL_NS: u64 = 2_000_000_000
 const QUIT_TERM_NS: u64 = 1_000_000_000
 const QUIT_KILL_NS: u64 = 500_000_000
 
-/// How often `tick` wants to run while a start or a stop is settling.
-pub const TICK_NS: u64 = 50_000_000
+/// How often `tick` wants to run: while a start or a stop is settling, and while xmrig runs.
+const SETTLING_TICK_NS: u64 = 50_000_000
+const RUNNING_TICK_NS: u64 = 2_000_000_000
 
 pub struct Config {
     pub program: str
@@ -59,8 +60,14 @@ pub fn Config.new(program: str, home: str, logs: str) -> Config {
 
 pub fn Miner.new(move config: Config) -> Miner { Miner { config } }
 
-/// Whether the event loop has to keep calling `tick`.
-pub fn Miner.settling(m: Miner) -> bool { m.phase is .Starting { .. } | .Stopping { .. } }
+/// How soon the event loop has to call `tick`, or `.None` when nothing is running.
+pub fn Miner.tick_after(m: Miner) -> Option<u64> {
+    match m.phase {
+        .Idle => .None
+        .Running => .Some(RUNNING_TICK_NS)
+        .Starting { .. } | .Stopping { .. } => .Some(SETTLING_TICK_NS)
+    }
+}
 
 /// The menu item was clicked.
 pub fn Miner.toggle(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio } {
@@ -76,7 +83,7 @@ pub fn Miner.toggle(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.s
     if m.checked {
         m.checked = false
         log(m.config.app_log, "WARNING", "Toggle was checked but xmrig is not running; reconciling")
-        return .Some(Notice { subtitle: "XMRig stopped unexpectedly", body: "Check $LOG_NAME in ~/Library/Logs." })
+        return .Some(Notice { subtitle: "XMRig stopped unexpectedly", body: "To see why, choose $OPEN_MINER_LOG in the menu." })
     }
     try {
         m.pid = spawn(m.config)?
@@ -87,25 +94,27 @@ pub fn Miner.toggle(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.s
     } catch {
         std.sys.IoError { path, kind } => {
             log(m.config.app_log, "ERROR", "Error starting xmrig: $path: $kind")
-            .Some(Notice { subtitle: "Failed to start XMRig", body: "Check $LOG_NAME in ~/Library/Logs." })
+            .Some(Notice { subtitle: "Failed to start XMRig", body: "To see why, choose $OPEN_APP_LOG in the menu." })
         }
     }
 }
 
-/// Moves a start or a stop along.
+/// Moves a start or a stop along, and notices when a running xmrig has ended.
 pub fn Miner.tick(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio } {
     match m.phase {
-        .Idle | .Running => .None
+        .Idle => .None
+        .Running => {
+            let .Some(code) = reap(m.pid) else { return .None }
+            log(m.config.app_log, "ERROR", "xmrig exited with code $code")
+            .Some(ended(mut m, code))
+        }
         .Starting { until } => {
             if reap(m.pid) is .Some(code) {
-                m.pid = 0
-                m.phase = .Idle
-                m.checked = false
                 log(m.config.app_log, "ERROR", "xmrig exited immediately with code $code")
-                return .Some(Notice {
-                    subtitle: "XMRig stopped unexpectedly",
-                    body: "Exited with code $code. Check $LOG_NAME in ~/Library/Logs.",
-                })
+                if stop_leftovers(m.config.miner_log) {
+                    log(m.config.app_log, "ERROR", "xmrig moved to the background, out of reach, so it was stopped. Turn off \"background\" in its config.")
+                }
+                return .Some(ended(mut m, code))
             }
             if std.sys.Clock.now() >= until { m.phase = .Running }
             .None
@@ -119,7 +128,10 @@ pub fn Miner.tick(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys
                     m.phase = .Stopping { until: std.sys.Clock.now() + TOGGLE_KILL_NS, killed: true }
                     return .None
                 }
+                // Still ours, so keep it: forgetting it would let the next click start a second one.
                 log(m.config.app_log, "ERROR", "Error stopping xmrig: pid ${m.pid} is still there after SIGKILL")
+                m.phase = .Running
+                return .Some(Notice { subtitle: "XMRig would not stop", body: "It is still running. Try again, or restart the Mac." })
             }
             m.pid = 0
             m.phase = .Idle
@@ -130,22 +142,66 @@ pub fn Miner.tick(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys
     }
 }
 
+priv fn ended(mut m: Miner, code: i64) -> Notice {
+    m.pid = 0
+    m.phase = .Idle
+    m.checked = false
+    Notice {
+        subtitle: "XMRig stopped unexpectedly",
+        body: "Exited with code $code. To see why, choose $OPEN_MINER_LOG in the menu.",
+    }
+}
+
 /// Stops the miner before the app exits, waiting at most a second and a half.
 pub fn Miner.quit(mut m: Miner) needs { std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio } {
     if m.pid != 0 && reap(m.pid) is .None {
         signal(m, SIGTERM)
-        if !gone_within(m.pid, QUIT_TERM_NS) {
+        let gone = gone_within(m.pid, QUIT_TERM_NS)
+        if !gone {
             log(m.config.app_log, "WARNING", "xmrig did not exit after SIGTERM, sending SIGKILL")
             signal(m, std.sys.SIGKILL)
-            if !gone_within(m.pid, QUIT_KILL_NS) {
-                log(m.config.app_log, "ERROR", "Error stopping xmrig: pid ${m.pid} is still there after SIGKILL")
-            }
+            gone = gone_within(m.pid, QUIT_KILL_NS)
         }
-        log(m.config.app_log, "INFO", "Stopped XMRig")
+        if gone { log(m.config.app_log, "INFO", "Stopped XMRig") } else {
+            log(m.config.app_log, "ERROR", "Error stopping xmrig: pid ${m.pid} is still there after SIGKILL")
+        }
     }
     m.pid = 0
     m.phase = .Idle
     m.checked = false
+}
+
+/// Stops this app's children, for when macOS ends the app without the Quit item (a logout, say) and
+/// the `Miner` is out of reach. xmrig is the only child, so any child gone is xmrig gone.
+pub fn stop_children() needs { std.sys.Clock, std.sys.ProcSys, std.sys.Process } {
+    let me = std.sys.Process.pid()
+    let _ = pkill(["-TERM", "-P", "$me"])
+    if !gone_within(-1, QUIT_TERM_NS) { let _ = pkill(["-KILL", "-P", "$me"]) }
+}
+
+/// Stops an xmrig that an earlier run of the app left behind, and says whether there was one. It is
+/// known by the log file only this app gives it and by its parent: 1 once the app that started it
+/// is gone, so another running copy of the app keeps its own.
+pub fn stop_leftovers(miner_log: str) -> bool needs { std.sys.Process } {
+    pkill(["-TERM", "-P", "1", "-f", "log-file=$miner_log"])
+}
+
+/// Whether `pkill` found anything to signal.
+priv fn pkill(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/pkill")
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    // It exits with 1 when nothing matched.
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    done.is_some()
+}
+
+/// Opens a log in whatever app opens `.log` files, normally Console, which follows it live.
+pub fn open_log(path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    // There is no xmrig log before the first start.
+    std.sys.Fs.close(move std.sys.Fs.open(path, .Append)?)?
+    let cmd = std.sys.command("/usr/bin/open")
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run(cmd)?
 }
 
 /// Starts xmrig in a session of its own, with `miner_log` emptied first: xmrig appends to it and

@@ -25,6 +25,9 @@ pub fn main() -> u8 {
         }
         let app_log = std.path.join(logs, LOG_NAME)
         log(app_log, "INFO", "Initialized logger")
+        if stop_leftovers(std.path.join(logs, MINER_LOG_NAME)) {
+            log(app_log, "WARNING", "Stopped an xmrig that was still running from an earlier session")
+        }
         match find_miner(candidates(std.sys.Env.var("XMRIG_PATH"), home, program)) {
             .Some(miner) => {
                 log(app_log, "INFO", "Found xmrig at $miner")

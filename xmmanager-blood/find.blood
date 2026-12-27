@@ -6,11 +6,11 @@ pub extern service FileAccess {
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
 }
 
-/// Every place to look: `$XMRIG_PATH`, Homebrew and MacPorts, the home folder, then next to the
+/// Every place to look: `$XMRIG_PATH` if it is a full path, Homebrew and MacPorts, the home folder, then next to the
 /// `.app`, or next to the program itself when it is not in one.
 pub fn candidates(env: Option<str>, home: str, program: str) -> Vec<str> {
     let out: Vec<str> = []
-    if env is .Some(path) && !path.is_empty() { out.push(path.clone()) }
+    if env is .Some(path) && path.starts_with("/") { out.push(path.clone()) }
     out.push("/opt/homebrew/bin/xmrig")
     out.push("/usr/local/bin/xmrig")
     out.push("/opt/local/bin/xmrig")

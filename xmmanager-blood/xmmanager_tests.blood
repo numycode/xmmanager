@@ -21,7 +21,7 @@ priv fn script(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Process }
 /// Ticks as the event loop does until nothing is settling, and answers the last notice.
 priv fn settle(mut m: Miner) -> Option<Notice> needs { std.sys.Clock, std.sys.Fs, std.sys.ProcSys, std.sys.Process, std.sys.Stdio } {
     let last: Option<Notice> = .None
-    while m.settling() {
+    while m.phase is .Starting { .. } | .Stopping { .. } {
         let got = m.tick()
         if got is .Some(_) { last = move got }
         std.time.sleep(std.time.millis(10))
@@ -51,7 +51,7 @@ test "a start runs xmrig with its arguments, in a session of its own, with the l
         std.sys.write_text(m.config.miner_log, "left over from last time\n")?
 
         assert m.toggle() is .None
-        assert m.checked && m.settling()
+        assert m.checked && m.phase is .Starting { .. }
         let pid = m.pid
         defer { m.quit() }
         assert await_text(m.config.miner_log, "err")
@@ -141,25 +141,72 @@ test "an xmrig that exits at once is reported with its code" {
         assert m.toggle() is .None
         let .Some(notice) = settle(mut m) else { return assert false }
         assert notice.subtitle == "XMRig stopped unexpectedly"
-        assert notice.body == "Exited with code 3. Check XMManager-Blood.log in ~/Library/Logs."
+        assert notice.body == "Exited with code 3. To see why, choose Open XMRig Log in the menu."
         assert !m.checked && m.pid == 0
         assert std.sys.Fs.read_text(m.config.app_log)?.contains("ERROR xmmanager: xmrig exited immediately with code 3\n")
     }
 }
 
-test "an xmrig that dies later is noticed on the next click, which does not restart it" {
+test "an xmrig that dies later is noticed by the next tick or the next click, which does not restart it" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, OBEDIENT)?, home, home))
+        for by_click in [false, true] {
+            assert m.toggle() is .None
+            assert settle(mut m) is .None
+            assert m.tick() is .None && m.tick_after() is .Some(_)
+            std.sys.Process.kill(m.pid.to_u64(), std.sys.SIGKILL)?
+            while std.sys.peek_child_exit(m.pid)? is .None { std.time.sleep(std.time.millis(5)) }
+            let .Some(notice) = (if by_click { m.toggle() } else { m.tick() }) else { return assert false }
+            assert notice.subtitle == "XMRig stopped unexpectedly"
+            assert !m.checked && m.pid == 0 && m.phase == .Idle
+        }
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains("ERROR xmmanager: xmrig exited with code -9\n")
+    }
+}
+
+test "an xmrig still there after SIGKILL is kept, so a second one cannot start" {
     provide { Machine } {
         let dir = std.r#test.TempDir.with_prefix("xmm")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let home = dir.path().clone()
         let m = Miner.new(move Config.new(script(home, OBEDIENT)?, home, home))
         assert m.toggle() is .None
-        assert settle(mut m) is .None
-        std.sys.Process.kill(m.pid.to_u64(), std.sys.SIGKILL)?
-        while std.sys.peek_child_exit(m.pid)? is .None { std.time.sleep(std.time.millis(5)) }
-        let .Some(notice) = m.toggle() else { return assert false }
-        assert notice.subtitle == "XMRig stopped unexpectedly"
-        assert !m.checked && m.pid == 0 && m.phase == .Idle
+        let pid = m.pid
+        m.phase = .Stopping { until: 0, killed: true }
+        let .Some(notice) = m.tick() else { return assert false }
+        assert notice.subtitle == "XMRig would not stop"
+        assert m.checked && m.pid == pid && m.phase == .Running
+        assert m.toggle() is .None
+        assert m.phase is .Stopping { .. } && m.pid == pid
+        m.quit()
+        assert !exists(pid)
+    }
+}
+
+/// Keeps its own command line, as the real xmrig does.
+const LASTING: str = "echo ready\nwhile :; do sleep 0.1; done\n"
+
+test "an xmrig left by an earlier run is stopped, and one with a living parent is not" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.with_prefix("xmm")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let m = Miner.new(move Config.new(script(home, LASTING)?, home, home))
+        assert m.toggle() is .None
+        assert await_text(m.config.miner_log, "ready")
+        assert !stop_leftovers(m.config.miner_log)
+        assert settle(mut m) is .None && exists(m.pid)
+        m.quit()
+
+        // A config with "background" on: xmrig forks, and the process the app started exits.
+        std.sys.write_text("$home/xmrig", "#!/bin/sh\n[ -n \"$$BG\" ] || { BG=1 \"$$0\" \"$$@\" & exit 0; }\n$LASTING")?
+        assert m.toggle() is .None
+        assert settle(mut m) is .Some(_)
+        assert std.sys.Fs.read_text(m.config.app_log)?.contains("xmrig moved to the background")
+        assert !stop_leftovers(m.config.miner_log)
     }
 }
 
@@ -171,7 +218,7 @@ test "a program that cannot start is reported and leaves the item unchecked" {
         let m = Miner.new(move Config.new("$home/missing", home, home))
         let .Some(notice) = m.toggle() else { return assert false }
         assert notice.subtitle == "Failed to start XMRig"
-        assert !m.checked && !m.settling()
+        assert !m.checked && m.tick_after() is .None
         assert std.sys.Fs.read_text(m.config.app_log)?.contains("ERROR xmmanager: Error starting xmrig: ")
     }
 }
@@ -181,7 +228,8 @@ test "xmrig is looked for in the documented order" {
     assert std.text.join(candidates(.Some("/x/xmrig"), "/Users/me", "/Applications/XMManager Blood.app/Contents/MacOS/xmmanager"), " ")
         == "/x/xmrig $fixed /Applications/xmrig"
     assert std.text.join(candidates(.None, "/Users/me", "/src/build/xmmanager"), " ") == "$fixed /src/build/xmrig"
-    assert candidates(.Some(""), "/Users/me", "/src/xmmanager").len() == 6
+    // Anything but a full path would mean one file here and another to the shell-style lookup at start.
+    for not_full in ["", "xmrig", "./xmrig"] { assert candidates(.Some(not_full.clone()), "/Users/me", "/src/xmmanager").len() == 6 }
 }
 
 test "only an executable file counts as xmrig, and a Homebrew-style link does" {

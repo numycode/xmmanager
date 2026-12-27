@@ -27,10 +27,7 @@ jobs:
       - run: blood test
       - run: sh bundle.sh
       - name: Use the app's menu with a stand-in for xmrig
-        run: |
-          printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/xmrig"
-          chmod +x "$RUNNER_TEMP/xmrig"
-          sh menu-test.sh "$RUNNER_TEMP/xmrig"
+        run: sh menu-test.sh
       - name: See the alert when xmrig is missing
         run: |
           open "build/XMManager Blood.app"
@@ -43,6 +40,7 @@ jobs:
       - name: See macOS ask to allow notifications when xmrig exits at once
         run: |
           printf '#!/bin/sh\nexit 3\n' > "$RUNNER_TEMP/xmrig"
+          chmod +x "$RUNNER_TEMP/xmrig"
           open --env XMRIG_PATH="$RUNNER_TEMP/xmrig" "build/XMManager Blood.app"
           sleep 4
           osascript -e 'tell application "System Events" to tell menu bar item 1 of last menu bar of (first process whose bundle identifier is "dev.numycode.xmmanager.blood")' \
@@ -57,7 +55,18 @@ jobs:
           name: menu-screenshots
           path: xmmanager-blood/build/*.png
           if-no-files-found: ignore
-      - run: hdiutil create -volname "XMManager Blood" -srcfolder "build/XMManager Blood.app" -ov -format UDZO XMManager-Blood.dmg
+      - name: Package as DMG
+        run: |
+          mkdir build/dmg
+          ditto "build/XMManager Blood.app" "build/dmg/XMManager Blood.app"
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "XMManager Blood" -srcfolder build/dmg -ov -format UDZO XMManager-Blood.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" XMManager-Blood.dmg
+          ls -l "$RUNNER_TEMP/dmg"
+          test "$(readlink "$RUNNER_TEMP/dmg/Applications")" = /Applications
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/dmg/XMManager Blood.app"
+          codesign -d --verbose "$RUNNER_TEMP/dmg/XMManager Blood.app" 2>&1 | grep 'flags=.*runtime'
+          hdiutil detach "$RUNNER_TEMP/dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: XMManager-Blood
