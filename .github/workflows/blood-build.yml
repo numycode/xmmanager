@@ -23,16 +23,20 @@ jobs:
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
       - run: blood test
       - run: sh bundle.sh
-      - name: Open the app with a stand-in for xmrig
+      - name: Use the app's menu with a stand-in for xmrig
         run: |
           printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/xmrig"
           chmod +x "$RUNNER_TEMP/xmrig"
-          open --env XMRIG_PATH="$RUNNER_TEMP/xmrig" "build/XMManager Blood.app"
-          sleep 5
-          cat ~/Library/Logs/XMManager-Blood.log
-          pgrep -l xmmanager
+          sh menu-test.sh "$RUNNER_TEMP/xmrig"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: menu-screenshots
+          path: xmmanager-blood/build/*.png
+          if-no-files-found: ignore
       - run: hdiutil create -volname "XMManager Blood" -srcfolder "build/XMManager Blood.app" -ov -format UDZO XMManager-Blood.dmg
       - uses: actions/upload-artifact@v7
         with:

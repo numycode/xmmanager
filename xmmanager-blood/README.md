@@ -12,6 +12,7 @@ Needs an Apple silicon Mac on macOS 15 or later, the Xcode command line tools, a
 
 ```sh
 cd xmmanager-blood
+blood pkg fetch  # downloads the two Blood packages it uses
 blood test       # real processes, but never a real miner
 sh bundle.sh     # makes build/XMManager Blood.app
 ```
